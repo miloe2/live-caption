@@ -49,7 +49,7 @@ export default function AccessPage() {
           <span className="inline-flex size-9 items-center justify-center rounded-full bg-[#e3f4ed] text-[#0e5c4a]">
             <LockKeyhole size={18} aria-hidden="true" />
           </span>
-          <h1 className="text-base font-extrabold">Live Conference Captions</h1>
+          <h1 className="text-base font-extrabold">Live Drama Captions</h1>
         </div>
 
         <label className="flex flex-col gap-2 text-sm font-semibold text-[#26332c]">

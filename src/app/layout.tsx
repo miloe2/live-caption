@@ -1,9 +1,15 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Live Conference Captions",
-  description: "English to Korean real-time conference captions with Soniox.",
+  title: "Live Drama Captions",
+  description: "Korean to English real-time drama subtitles with Soniox.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({

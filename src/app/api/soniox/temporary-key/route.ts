@@ -1,6 +1,7 @@
 import { SonioxHttpError, SonioxNodeClient } from "@soniox/node";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import { ACCESS_COOKIE_NAME, isValidAccessToken } from "@/lib/access";
 
 export const runtime = "nodejs";
 
@@ -10,14 +11,12 @@ type TemporaryKeyResponse = {
   max_session_duration_seconds: number;
 };
 
-const MAX_SESSION_DURATION_SECONDS = 30 * 60;
-const ACCESS_COOKIE_NAME = "live_caption_access";
-const ACCESS_COOKIE_VALUE = "granted";
+const MAX_SESSION_DURATION_SECONDS = 2 * 60 * 60;
 
 export async function POST() {
   const cookieStore = await cookies();
   const hasAccess =
-    cookieStore.get(ACCESS_COOKIE_NAME)?.value === ACCESS_COOKIE_VALUE;
+    isValidAccessToken(cookieStore.get(ACCESS_COOKIE_NAME)?.value);
 
   if (!hasAccess) {
     return NextResponse.json(

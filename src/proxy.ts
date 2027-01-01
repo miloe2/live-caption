@@ -1,11 +1,10 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
+import { ACCESS_COOKIE_NAME, isValidAccessToken } from "@/lib/access";
 
-const ACCESS_COOKIE_NAME = "live_caption_access";
-const ACCESS_COOKIE_VALUE = "granted";
 
 function hasAccessCookie(request: NextRequest) {
-  return request.cookies.get(ACCESS_COOKIE_NAME)?.value === ACCESS_COOKIE_VALUE;
+  return isValidAccessToken(request.cookies.get(ACCESS_COOKIE_NAME)?.value);
 }
 
 export function proxy(request: NextRequest) {

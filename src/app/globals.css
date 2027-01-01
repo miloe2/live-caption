@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* 가로로 놓은 핸드폰 */
+@custom-variant phone-landscape (@media (orientation: landscape) and (max-height: 500px));
+
 :root {
   --background: #fafaf9;
   --foreground: #0f172a;

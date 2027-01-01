@@ -20,57 +20,10 @@ type SonioxConnectionConfig = {
 };
 
 const AUTO_FINALIZE_MS = 7000;
-const SESSION_LIMIT_MS = 30 * 60 * 1000;
+const SESSION_LIMIT_MS = 2 * 60 * 60 * 1000;
 const SESSION_WARNING_MS = 5 * 60 * 1000;
 const DISPLAY_UTTERANCE_COUNT = 5;
 const MAX_CAPTION_CHARS = 62;
-const DEFAULT_TERMS = [
-  "grain boundary",
-  "dislocation",
-  "annealing",
-  "phase transformation",
-  "yield strength",
-  "tensile strength",
-  "thin film",
-  "deposition",
-  "scanning electron microscopy",
-  "SEM",
-  "X-ray diffraction",
-  "XRD",
-  "microstructure",
-  "crystal structure",
-  "diffusion",
-  "fatigue",
-  "creep",
-  "fracture toughness",
-  "elastic modulus",
-  "hardness",
-  "nanostructure",
-  "sintering",
-  "alloy",
-  "composite",
-  "corrosion",
-];
-
-const TRANSLATION_TERMS = [
-  ["grain boundary", "결정립계"],
-  ["dislocation", "전위"],
-  ["annealing", "어닐링"],
-  ["phase transformation", "상변태"],
-  ["yield strength", "항복강도"],
-  ["tensile strength", "인장강도"],
-  ["thin film", "박막"],
-  ["deposition", "증착"],
-  ["scanning electron microscopy", "주사전자현미경"],
-  ["X-ray diffraction", "X선 회절"],
-  ["microstructure", "미세구조"],
-  ["diffusion", "확산"],
-  ["fatigue", "피로"],
-  ["creep", "크리프"],
-  ["fracture toughness", "파괴인성"],
-  ["elastic modulus", "탄성계수"],
-].map(([source, target]) => ({ source, target }));
-
 async function requestSonioxConnectionConfig(): Promise<SonioxConnectionConfig> {
   const response = await fetch("/api/soniox/temporary-key", {
     method: "POST",
@@ -120,7 +73,7 @@ function humanErrorMessage(error: Error | null, unsupportedReason?: string) {
     return null;
   }
 
-  if (error.message.includes("30분 사용 제한")) {
+  if (error.message.includes("2시간 사용 제한")) {
     return error.message;
   }
 
@@ -265,7 +218,7 @@ function IconButton({
 }
 
 export default function LiveCaptionApp() {
-  const [mode, setMode] = useState<CaptionMode>("en-ko");
+  const [mode, setMode] = useState<CaptionMode>("ko-en");
   const [statusOverride, setStatusOverride] = useState<AppStatus>("Ready");
   const [manualError, setManualError] = useState<Error | null>(null);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
@@ -284,11 +237,9 @@ export default function LiveCaptionApp() {
         general: [
           {
             key: "domain",
-            value: "materials science conference presentation",
+            value: "Korean TV drama dialogue",
           },
         ],
-        terms: DEFAULT_TERMS,
-        translation_terms: mode === "en-ko" ? TRANSLATION_TERMS : undefined,
       },
       translation:
         mode === "en-ko"
@@ -340,6 +291,43 @@ export default function LiveCaptionApp() {
     return () => window.clearInterval(id);
   }, [recording]);
 
+  // 자막이 켜져 있는 동안 화면이 꺼지지 않게 합니다.
+  useEffect(() => {
+    if (!recording.isActive || !("wakeLock" in navigator)) {
+      return;
+    }
+
+    let lock: WakeLockSentinel | null = null;
+    let cancelled = false;
+
+    async function acquire() {
+      if (document.visibilityState !== "visible") return;
+
+      try {
+        const next = await navigator.wakeLock.request("screen");
+        if (cancelled) {
+          await next.release();
+          return;
+        }
+        lock = next;
+      } catch {
+        // 절전 모드 등에서 거부될 수 있으며, 자막 기능에는 영향이 없습니다.
+      }
+    }
+
+    // 다른 앱에 다녀오면 잠금이 풀리므로 다시 요청합니다.
+    const handleVisibilityChange = () => void acquire();
+
+    void acquire();
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      void lock?.release();
+    };
+  }, [recording.isActive]);
+
   useEffect(() => {
     if (!recording.isActive) {
       return;
@@ -359,7 +347,7 @@ export default function LiveCaptionApp() {
       setStatusOverride("Stopped");
       setSessionExpiresAt(null);
       setManualError(
-        new Error("30분 사용 제한으로 자동 정지되었습니다. 계속 사용하려면 Start를 다시 눌러 주세요."),
+        new Error("2시간 사용 제한으로 자동 정지되었습니다. 계속 사용하려면 Start를 다시 눌러 주세요."),
       );
     });
   }, [now, recording, sessionExpiresAt]);
@@ -447,15 +435,15 @@ export default function LiveCaptionApp() {
   }
 
   return (
-    <main className="flex h-dvh overflow-hidden flex-col bg-[#f5f7f4] text-[#17201b]">
-      <header className="shrink-0 border-b border-[#d4ddd5] bg-white px-2.5 py-2.5 sm:px-5">
+    <main className="flex h-dvh overflow-hidden flex-col bg-[#f5f7f4] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] text-[#17201b]">
+      <header className="shrink-0 border-b border-[#d4ddd5] bg-white px-2.5 py-2.5 sm:px-5 phone-landscape:py-1">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-2">
           <StatusBadge elapsedMs={elapsedSessionMs} status={status} />
           <div className="flex items-center gap-2">
             {isSessionWarning && (
               <IconButton
                 onClick={() => void handleExtend()}
-                title="30분 세션을 새로 시작합니다."
+                title="2시간 세션을 새로 시작합니다."
               >
                 <Clock3 className="shrink-0 translate-y-px" size={15} aria-hidden="true" />
                 <span className="sr-only">Extend</span>
@@ -489,15 +477,9 @@ export default function LiveCaptionApp() {
         </div>
       </header>
 
-      {mode === "ko-en" && (
-        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm font-semibold text-amber-900">
-          테스트 모드입니다. <br/> 현장 기본 사용은 EN → KO · Conference입니다.
-        </div>
-      )}
-
-      <section className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4">
+      <section className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4 phone-landscape:gap-2 phone-landscape:px-2 phone-landscape:py-2">
         {errorMessage && (
-          <div className="rounded-md border border-red-300 bg-red-50 p-4 text-red-900">
+          <div className="rounded-md border border-red-300 bg-red-50 p-4 text-red-900 phone-landscape:max-h-24 phone-landscape:shrink-0 phone-landscape:overflow-y-auto phone-landscape:p-2 phone-landscape:text-sm">
             <p className="font-semibold">{errorMessage}</p>
             {effectiveError && (
               <details className="mt-2 text-sm">
@@ -510,16 +492,16 @@ export default function LiveCaptionApp() {
           </div>
         )}
 
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(120px,0.34fr)] gap-3 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-1">
-          <article className="flex min-h-0 flex-col rounded-md border border-[#d4ddd5] bg-white p-3 shadow-sm sm:p-4">
-            <h2 className="text-sm font-extrabold uppercase text-[#66706a]">
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_minmax(120px,0.34fr)] gap-3 lg:grid-cols-[minmax(0,1fr)_360px] lg:grid-rows-1 phone-landscape:grid-cols-[minmax(0,1fr)_minmax(0,0.4fr)] phone-landscape:grid-rows-1 phone-landscape:gap-2">
+          <article className="flex min-h-0 flex-col rounded-md border border-[#d4ddd5] bg-white p-3 shadow-sm sm:p-4 phone-landscape:p-2">
+            <h2 className="text-sm font-extrabold uppercase text-[#66706a] phone-landscape:sr-only">
               {translatedTitle}
             </h2>
-            <div className="caption-scroll mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
-              <div className="space-y-3 break-words text-[clamp(1.75rem,7.2vw,4.25rem)] font-medium leading-[1.24] tracking-normal text-[#17201b]">
+            <div className="caption-scroll mt-4 phone-landscape:mt-0 min-h-0 flex-1 overflow-y-auto pr-1">
+              <div className="space-y-3 break-words text-[clamp(1.75rem,7.2vw,4.25rem)] font-medium leading-[1.24] tracking-normal text-[#17201b] phone-landscape:space-y-2 phone-landscape:text-[clamp(1.5rem,9dvh,2.75rem)]">
                 {!hasTranslatedText && (
                   <span className="text-[#9aa29d]">
-                    Start를 누르면 번역 자막이 표시됩니다.
+                    Press Start to see translated subtitles.
                   </span>
                 )}
                 {translatedLines.map((line, index) => (
@@ -541,12 +523,12 @@ export default function LiveCaptionApp() {
             </div>
           </article>
 
-          <article className="flex min-h-0 flex-col rounded-md border border-[#d4ddd5] bg-white p-3 shadow-sm sm:p-4">
-            <h2 className="text-sm font-extrabold uppercase text-[#66706a]">
+          <article className="flex min-h-0 flex-col rounded-md border border-[#d4ddd5] bg-white p-3 shadow-sm sm:p-4 phone-landscape:p-2">
+            <h2 className="text-sm font-extrabold uppercase text-[#66706a] phone-landscape:sr-only">
               {originalTitle}
             </h2>
-            <div className="caption-scroll mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
-              <div className="space-y-2 break-words text-[clamp(1rem,3.7vw,1.45rem)] font-medium leading-snug text-[#26332c] lg:text-xl">
+            <div className="caption-scroll mt-3 phone-landscape:mt-0 min-h-0 flex-1 overflow-y-auto pr-1">
+              <div className="space-y-2 break-words text-[clamp(1rem,3.7vw,1.45rem)] font-medium leading-snug text-[#26332c] lg:text-xl phone-landscape:text-[clamp(0.875rem,4.5dvh,1.25rem)]">
                 {!hasOriginalText && (
                   <span className="text-[#9aa29d]">Original text appears here.</span>
                 )}

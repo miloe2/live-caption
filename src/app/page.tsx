@@ -14,7 +14,7 @@ export default function Home() {
   if (!mounted) {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-stone-50 px-4 text-slate-950">
-        <p className="text-lg font-semibold">Live Conference Captions</p>
+        <p className="text-lg font-semibold">Live Drama Captions</p>
       </main>
     );
   }

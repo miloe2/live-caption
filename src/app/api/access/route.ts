@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
+import { ACCESS_COOKIE_NAME, createAccessToken } from "@/lib/access";
 
-const ACCESS_COOKIE_NAME = "live_caption_access";
-const ACCESS_COOKIE_VALUE = "granted";
 
 type AccessRequest = {
   password?: unknown;
@@ -37,7 +36,7 @@ export async function POST(request: Request) {
 
   response.cookies.set({
     name: ACCESS_COOKIE_NAME,
-    value: ACCESS_COOKIE_VALUE,
+    value: createAccessToken(accessPassword),
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
