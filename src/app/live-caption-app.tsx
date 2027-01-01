@@ -1,11 +1,14 @@
 "use client";
 
 import { useRecording } from "@soniox/react";
-import type { RecordingState, SttSessionConfig } from "@soniox/client";
-import { Clock3, Play, RotateCcw, Square } from "lucide-react";
+import type { RecordingState } from "@soniox/client";
+import { Clock3, Play, RotateCcw, Sparkles, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { displayCaptionLines, formatDuration, hasCaptionText } from "./caption-format";
+import { downloadCaptionSummary } from "./caption-summary-download.client";
+import type { CaptionMode, CaptionSnapshot } from "./live-caption-types";
+import { createSessionConfig } from "./soniox-session-config";
 
-type CaptionMode = "en-ko" | "ko-en";
 type AppStatus =
   | "Ready"
   | "Requesting microphone"
@@ -22,8 +25,7 @@ type SonioxConnectionConfig = {
 const AUTO_FINALIZE_MS = 7000;
 const SESSION_LIMIT_MS = 2 * 60 * 60 * 1000;
 const SESSION_WARNING_MS = 5 * 60 * 1000;
-const DISPLAY_UTTERANCE_COUNT = 5;
-const MAX_CAPTION_CHARS = 62;
+
 async function requestSonioxConnectionConfig(): Promise<SonioxConnectionConfig> {
   const response = await fetch("/api/soniox/temporary-key", {
     method: "POST",
@@ -92,70 +94,6 @@ function humanErrorMessage(error: Error | null, unsupportedReason?: string) {
   return "실시간 자막 처리 중 오류가 발생했습니다.";
 }
 
-function splitCaptionText(text: string) {
-  const normalized = text.replace(/\s+/g, " ").trim();
-  if (!normalized) {
-    return [];
-  }
-
-  const sentenceMatches = normalized.match(/[^.!?。！？]+[.!?。！？]+|[^.!?。！？]+$/g) || [normalized];
-
-  const captions: string[] = [];
-
-  for (const sentence of sentenceMatches) {
-    const cleanSentence = sentence.trim();
-    if (!cleanSentence) {
-      continue;
-    }
-
-    const phraseMatches =
-      cleanSentence.match(/[^,;:，；：]+[,;:，；：]+|[^,;:，；：]+$/g) || [
-        cleanSentence,
-      ];
-
-    const words = phraseMatches.flatMap((phrase) => phrase.trim().split(" "));
-    let line = "";
-
-    for (const word of words) {
-      const next = line ? `${line} ${word}` : word;
-      if (next.length > MAX_CAPTION_CHARS && line) {
-        captions.push(line);
-        line = word;
-      } else {
-        line = next;
-      }
-    }
-
-    if (line) {
-      captions.push(line);
-    }
-  }
-
-  return captions;
-}
-
-function displayCaptionLines(text: string, partialText: string) {
-  const fullLines = splitCaptionText(text);
-  const partialLines = splitCaptionText(partialText);
-  const partialStart = Math.max(0, fullLines.length - partialLines.length);
-
-  return fullLines.slice(-DISPLAY_UTTERANCE_COUNT).map((lineText, index, lines) => ({
-    id: `${index}-${lineText}`,
-    text: lineText,
-    isPartial:
-      partialLines.length > 0 &&
-      fullLines.length - lines.length + index >= partialStart,
-  }));
-}
-
-function formatDuration(milliseconds: number) {
-  const totalSeconds = Math.max(0, Math.ceil(milliseconds / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
-}
-
 function StatusBadge({
   elapsedMs,
   status,
@@ -222,32 +160,43 @@ export default function LiveCaptionApp() {
   const [statusOverride, setStatusOverride] = useState<AppStatus>("Ready");
   const [manualError, setManualError] = useState<Error | null>(null);
   const [sessionExpiresAt, setSessionExpiresAt] = useState<number | null>(null);
+  const [downloadMessage, setDownloadMessage] = useState<string | null>(null);
+  const [isSummarizing, setIsSummarizing] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const translatedEndRef = useRef<HTMLDivElement | null>(null);
+  const originalEndRef = useRef<HTMLDivElement | null>(null);
+  const sessionStartedAtRef = useRef<Date | null>(null);
+  const latestCaptionSnapshotRef = useRef<CaptionSnapshot>({
+    mode,
+    originalPartialText: "",
+    originalText: "",
+    partialText: "",
+    text: "",
+  });
 
-  const sessionConfig = useMemo<SttSessionConfig>(
-    () => ({
-      model: "stt-rt-v5",
-      language_hints: [mode === "en-ko" ? "en" : "ko"],
-      language_hints_strict: true,
-      enable_endpoint_detection: true,
-      max_endpoint_delay_ms: 800,
-      endpoint_sensitivity: 0.6,
-      context: {
-        general: [
-          {
-            key: "domain",
-            value: "Korean TV drama dialogue",
-          },
-        ],
-      },
-      translation:
-        mode === "en-ko"
-          ? { type: "one_way", target_language: "ko" }
-          : { type: "one_way", target_language: "en" },
-    }),
-    [mode],
-  );
+  async function downloadCurrentTranslationWithSummary() {
+    setIsSummarizing(true);
+    setDownloadMessage("AI 요약을 생성하는 중입니다.");
+
+    try {
+      const endedAt = new Date();
+      const filename = await downloadCaptionSummary(latestCaptionSnapshotRef.current, {
+        endedAt,
+        startedAt: sessionStartedAtRef.current || endedAt,
+      });
+      setDownloadMessage(`${filename} 다운로드를 시작했습니다.`);
+    } catch (error) {
+      setDownloadMessage(
+        error instanceof Error
+          ? error.message
+          : "AI 요약 생성에 실패했습니다.",
+      );
+    } finally {
+      setIsSummarizing(false);
+    }
+  }
+
+  const sessionConfig = useMemo(() => createSessionConfig(mode), [mode]);
 
   const recording = useRecording({
     config: requestSonioxConnectionConfig,
@@ -259,12 +208,15 @@ export default function LiveCaptionApp() {
     reconnect_base_delay_ms: 1000,
     reset_transcript_on_reconnect: false,
     onError: (error) => {
+      void downloadCurrentTranslationWithSummary();
       setManualError(error);
       setStatusOverride("Error");
     },
     onConnected: () => {
       const connectedAt = Date.now();
 
+      sessionStartedAtRef.current = new Date(connectedAt);
+      setDownloadMessage(null);
       setManualError(null);
       setStatusOverride("Live");
       setNow(connectedAt);
@@ -285,7 +237,7 @@ export default function LiveCaptionApp() {
     }
 
     const id = window.setInterval(() => {
-      recording.finalize({ trailing_silence_ms: 500 });
+      recording.finalize({ trailing_silence_ms: 1000 });
     }, AUTO_FINALIZE_MS);
 
     return () => window.clearInterval(id);
@@ -339,6 +291,21 @@ export default function LiveCaptionApp() {
   }, [recording.isActive]);
 
   useEffect(() => {
+    if (!recording.isActive) {
+      return;
+    }
+
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+
+    window.addEventListener("beforeunload", warnBeforeUnload);
+
+    return () => window.removeEventListener("beforeunload", warnBeforeUnload);
+  }, [recording.isActive]);
+
+  useEffect(() => {
     if (!recording.isActive || sessionExpiresAt === null || now < sessionExpiresAt) {
       return;
     }
@@ -382,9 +349,27 @@ export default function LiveCaptionApp() {
   const originalLines = displayCaptionLines(original?.text || "", originalPartial);
   const hasTranslatedText = translatedLines.length > 0;
   const hasOriginalText = originalLines.length > 0;
+  const captionSnapshot = useMemo<CaptionSnapshot>(
+    () => ({
+      mode,
+      originalPartialText: originalPartial,
+      originalText: original?.text || "",
+      partialText: translatedPartial,
+      text: translation?.text || "",
+    }),
+    [mode, original?.text, originalPartial, translatedPartial, translation?.text],
+  );
+  const hasDownloadableTranslation = hasCaptionText(captionSnapshot);
   const translatedScrollKey = translatedLines
     .map((line) => `${line.text}:${line.isPartial}`)
     .join("|");
+  const originalScrollKey = originalLines
+    .map((line) => `${line.text}:${line.isPartial}`)
+    .join("|");
+
+  useEffect(() => {
+    latestCaptionSnapshotRef.current = captionSnapshot;
+  }, [captionSnapshot]);
 
   useEffect(() => {
     translatedEndRef.current?.scrollIntoView({
@@ -393,8 +378,16 @@ export default function LiveCaptionApp() {
     });
   }, [translatedScrollKey]);
 
+  useEffect(() => {
+    originalEndRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "end",
+    });
+  }, [originalScrollKey]);
+
   async function handleStart() {
     setManualError(null);
+    setDownloadMessage(null);
 
     if (!recording.isSupported) {
       setManualError(new Error(recording.unsupportedReason || "Unsupported browser"));
@@ -410,6 +403,7 @@ export default function LiveCaptionApp() {
     await recording.stop();
     setStatusOverride("Stopped");
     setSessionExpiresAt(null);
+    await downloadCurrentTranslationWithSummary();
   }
 
   async function handleExtend() {
@@ -461,6 +455,16 @@ export default function LiveCaptionApp() {
               <span className="sr-only sm:not-sr-only">Clear</span>
             </IconButton>
             <IconButton
+              disabled={!hasDownloadableTranslation || isSummarizing}
+              onClick={() => void downloadCurrentTranslationWithSummary()}
+              title="Gemini AI 요약을 포함한 .txt 파일을 다운로드합니다."
+            >
+              <Sparkles className="shrink-0 translate-y-px" size={15} aria-hidden="true" />
+              <span className="sr-only sm:not-sr-only">
+                {isSummarizing ? "Summarizing" : "AI Summary"}
+              </span>
+            </IconButton>
+            <IconButton
               variant={recording.isActive ? "danger" : "primary"}
               onClick={() =>
                 recording.isActive ? void handleStop() : void handleStart()
@@ -476,6 +480,12 @@ export default function LiveCaptionApp() {
           </div>
         </div>
       </header>
+
+      {downloadMessage && (
+        <div className="border-b border-[#d4ddd5] bg-[#edf3ee] px-4 py-2 text-center text-xs font-medium text-[#26332c]">
+          {downloadMessage}
+        </div>
+      )}
 
       <section className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col gap-3 px-3 py-3 sm:px-5 sm:py-4 phone-landscape:gap-2 phone-landscape:px-2 phone-landscape:py-2">
         {errorMessage && (
@@ -546,6 +556,7 @@ export default function LiveCaptionApp() {
                     {line.text}
                   </p>
                 ))}
+                <div ref={originalEndRef} />
               </div>
             </div>
           </article>

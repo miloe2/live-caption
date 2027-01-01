@@ -1,6 +1,6 @@
 # Live Drama Captions
 
-Internal MVP for real-time conference captions using Soniox STT and one-way translation.
+Internal MVP for real-time drama captions using Soniox STT and one-way translation.
 
 ## Stack
 
